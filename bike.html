@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Neon Bike AI Racer</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"
+        crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #000;
+            font-family: 'Courier New', Courier, monospace;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        /* HUD Overlay */
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #0ff;
+            font-size: 20px;
+            text-shadow: 0 0 5px #0ff;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        #gesture-icon {
+            font-size: 50px;
+            display: block;
+            margin-bottom: 10px;
+        }
+
+        /* Camera Feed (Mirror for intuitive control) */
+        #input_video {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 320px;
+            height: 180px;
+            transform: scaleX(-1);
+            border: 2px solid #0ff;
+            border-radius: 10px;
+            opacity: 0.8;
+            z-index: 5;
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-size: 24px;
+            text-align: center;
+        }
+
+        .bar-container {
+            width: 200px;
+            height: 20px;
+            background: rgba(0, 255, 255, 0.2);
+            border: 1px solid #0ff;
+            margin-top: 5px;
+        }
+
+        #speed-bar {
+            width: 0%;
+            height: 100%;
+            background: #0ff;
+            transition: width 0.1s;
+        }
+
+        /* Distance bar */
+        #distance-bar {
+            width: 0%;
+            height: 100%;
+            background: linear-gradient(90deg, #0f0, #ff0, #f00);
+            transition: width 0.3s;
+        }
+
+        /* Lives display */
+        #lives-display {
+            font-size: 30px;
+            margin-top: 10px;
+        }
+
+        /* Collision overlay */
+        #collision-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(255, 0, 0, 0.5);
+            z-index: 100;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.1s;
+        }
+
+        /* Game Over / Win Screen */
+        #game-end-screen {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            z-index: 200;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+        }
+
+        #game-end-screen h1 {
+            font-size: 60px;
+            margin-bottom: 20px;
+        }
+
+        #game-end-screen p {
+            font-size: 24px;
+            margin-bottom: 30px;
+        }
+
+        #restart-btn {
+            padding: 15px 40px;
+            font-size: 24px;
+            background: #0ff;
+            color: #000;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        #restart-btn:hover {
+            background: #0aa;
+        }
+
+        .win h1 {
+            color: #0f0;
+            text-shadow: 0 0 20px #0f0;
+        }
+
+        .lose h1 {
+            color: #f00;
+            text-shadow: 0 0 20px #f00;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="game-container">
+        <div id="loading">Initialize AI Systems...<br>Please Allow Camera Access</div>
+        <div id="collision-overlay"></div>
+
+        <div id="hud">
+            <div id="gesture-icon">✋ Waiting...</div>
+            <div>STATUS: <span id="status-text">IDLE</span></div>
+            <div>SPEED: <span id="speed-text">0</span> km/h</div>
+            <div class="bar-container">
+                <div id="speed-bar"></div>
+            </div>
+            <div style="margin-top: 15px;">DISTANCE: <span id="distance-text">0</span> / 1000 km</div>
+            <div class="bar-container">
+                <div id="distance-bar"></div>
+            </div>
+            <div id="lives-display">❤️❤️❤️</div>
+            <div style="margin-top:10px; font-size: 14px; color: #aaa;">
+                ✊ = GAS | ✋ = BRAKE | ✌️ = BOOST | ↔️ = STEER
+            </div>
+        </div>
+
+        <div id="game-end-screen">
+            <h1 id="end-title">GAME OVER</h1>
+            <p id="end-message">You crashed!</p>
+            <button id="restart-btn">PLAY AGAIN</button>
+        </div>
+
+        <video id="input_video" autoplay playsinline muted></video>
+    </div>
+
+    <script>
+        // --- 1. THREE.JS SETUP ---
+        const container = document.getElementById('game-container');
+        const scene = new THREE.Scene();
+        // Fog for retro synthwave look
+        scene.fog = new THREE.FogExp2(0x000000, 0.015);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 3, 8);
+        camera.lookAt(0, 0, -10);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        container.appendChild(renderer.domElement);
+
+        // Lights
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xff00ff, 0.8); // Purple sun light
+        dirLight.position.set(10, 20, 10);
+        dirLight.castShadow = true;
+        scene.add(dirLight);
+
+        // --- AUDIO ---
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playCollisionSound() {
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+
+            oscillator.frequency.setValueAtTime(150, audioContext.currentTime);
+            oscillator.frequency.exponentialRampToValueAtTime(50, audioContext.currentTime + 0.3);
+
+            gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.3);
+
+            oscillator.type = 'sawtooth';
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.3);
+        }
+
+        function playWinSound() {
+            const notes = [523, 659, 784, 1047]; // C5, E5, G5, C6
+            notes.forEach((freq, i) => {
+                const oscillator = audioContext.createOscillator();
+                const gainNode = audioContext.createGain();
+                oscillator.connect(gainNode);
+                gainNode.connect(audioContext.destination);
+                oscillator.frequency.value = freq;
+                gainNode.gain.setValueAtTime(0.3, audioContext.currentTime + i * 0.15);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + i * 0.15 + 0.3);
+                oscillator.start(audioContext.currentTime + i * 0.15);
+                oscillator.stop(audioContext.currentTime + i * 0.15 + 0.3);
+            });
+        }
+
+        function playGameOverSound() {
+            const notes = [440, 349, 262, 196]; // A4, F4, C4, G3
+            notes.forEach((freq, i) => {
+                const oscillator = audioContext.createOscillator();
+                const gainNode = audioContext.createGain();
+                oscillator.connect(gainNode);
+                gainNode.connect(audioContext.destination);
+                oscillator.frequency.value = freq;
+                oscillator.type = 'square';
+                gainNode.gain.setValueAtTime(0.3, audioContext.currentTime + i * 0.2);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + i * 0.2 + 0.4);
+                oscillator.start(audioContext.currentTime + i * 0.2);
+                oscillator.stop(audioContext.currentTime + i * 0.2 + 0.4);
+            });
+        }
+
+        // --- 2. GAME OBJECTS ---
+
+        // PROCEDURAL BIKE (Tron Cycle Style)
+        const bikeGroup = new THREE.Group();
+
+        // Body
+        const bodyGeo = new THREE.BoxGeometry(1, 0.5, 2.5);
+        const bodyMat = new THREE.MeshPhongMaterial({ color: 0x00ffff, emissive: 0x004444 });
+        const body = new THREE.Mesh(bodyGeo, bodyMat);
+        body.position.y = 0.75;
+        bikeGroup.add(body);
+
+        // Wheels
+        const wheelGeo = new THREE.CylinderGeometry(0.6, 0.6, 0.4, 32);
+        const wheelMat = new THREE.MeshPhongMaterial({ color: 0x111111, emissive: 0x222222 });
+
+        const frontWheel = new THREE.Mesh(wheelGeo, wheelMat);
+        frontWheel.rotation.z = Math.PI / 2;
+        frontWheel.position.set(0, 0.6, -1.2);
+        bikeGroup.add(frontWheel);
+
+        const backWheel = new THREE.Mesh(wheelGeo, wheelMat);
+        backWheel.rotation.z = Math.PI / 2;
+        backWheel.position.set(0, 0.6, 1.2);
+        bikeGroup.add(backWheel);
+
+        // Glow Lines (Trails)
+        const trailGeo = new THREE.BoxGeometry(0.1, 0.1, 2.5);
+        const trailMat = new THREE.MeshBasicMaterial({ color: 0x00ffff });
+        const trail1 = new THREE.Mesh(trailGeo, trailMat);
+        trail1.position.set(0.5, 0.75, 0);
+        bikeGroup.add(trail1);
+        const trail2 = new THREE.Mesh(trailGeo, trailMat);
+        trail2.position.set(-0.5, 0.75, 0);
+        bikeGroup.add(trail2);
+
+        scene.add(bikeGroup);
+
+        // INFINITE FLOOR (Grid)
+        const gridHelper = new THREE.GridHelper(200, 100, 0xff00ff, 0x220022);
+        gridHelper.position.y = 0;
+        scene.add(gridHelper);
+
+        // Ground Plane (for reflection illusion)
+        const planeGeo = new THREE.PlaneGeometry(500, 500);
+        const planeMat = new THREE.MeshStandardMaterial({ color: 0x050011, roughness: 0.1, metalness: 0.5 });
+        const plane = new THREE.Mesh(planeGeo, planeMat);
+        plane.rotation.x = -Math.PI / 2;
+        plane.receiveShadow = true;
+        scene.add(plane);
+
+        // OBSTACLES (Neon Pillars)
+        const obstacles = [];
+
+        function createObstacle() {
+            const distanceKm = distanceTraveled / 1000;
+            // Difficulty level increases every 200km (0-4 levels)
+            const difficultyLevel = Math.min(4, Math.floor(distanceKm / 200));
+
+            // Chance of complex obstacles increases with difficulty
+            const complexChance = 0.2 + (difficultyLevel * 0.15); // 20% -> 80%
+
+            if (Math.random() < complexChance) {
+                // Complex obstacle: multiple pillars
+                const numPillars = 2 + Math.floor(Math.random() * (difficultyLevel + 1)); // 2 to 2+level pillars
+                const startX = (Math.random() - 0.5) * 20;
+                // Gap decreases slightly with difficulty but stays passable
+                const gap = Math.max(3.5, 5 - (difficultyLevel * 0.3)); // 5 -> 3.5 minimum gap
+
+                for (let i = 0; i < numPillars; i++) {
+                    createSingleObstacle(startX + (i - numPillars / 2) * gap);
+                }
+            } else {
+                // Simple single obstacle
+                createSingleObstacle((Math.random() - 0.5) * 30);
+            }
+        }
+
+        function createSingleObstacle(xPos) {
+            const distanceKm = distanceTraveled / 1000;
+            // Difficulty level increases every 200km (0-4 levels)
+            const difficultyLevel = Math.min(4, Math.floor(distanceKm / 200));
+            const h = Math.random() * 5 + 2;
+            const geo = new THREE.BoxGeometry(1, h, 1);
+
+            // Color changes based on difficulty level (every 200km)
+            let color, emissive;
+            if (difficultyLevel === 0) {
+                color = 0xff0055;  // Pink - Easy (0-200km)
+                emissive = 0xaa0022;
+            } else if (difficultyLevel === 1) {
+                color = 0xff8800;  // Orange (200-400km)
+                emissive = 0xaa4400;
+            } else if (difficultyLevel === 2) {
+                color = 0xff00ff;  // Purple (400-600km)
+                emissive = 0xaa00aa;
+            } else if (difficultyLevel === 3) {
+                color = 0x00ff88;  // Cyan/Green (600-800km)
+                emissive = 0x00aa44;
+            } else {
+                color = 0xffff00;  // Yellow - Hardest (800-1000km)
+                emissive = 0xaaaa00;
+            }
+
+            const mat = new THREE.MeshPhongMaterial({ color: color, emissive: emissive });
+            const mesh = new THREE.Mesh(geo, mat);
+
+            mesh.position.x = xPos;
+            mesh.position.z = -100;
+            mesh.position.y = h / 2;
+            mesh.userData.hit = false; // Track if already hit
+
+            scene.add(mesh);
+            obstacles.push(mesh);
+        }
+
+        // --- 3. GAME LOGIC ---
+
+        let speed = 0;
+        let baseMaxSpeed = 0.8; // Starting slower
+        let maxSpeed = baseMaxSpeed;
+        let steering = 0;
+        let distanceTraveled = 0;
+        let lives = 3;
+        let gameOver = false;
+        let gameWon = false;
+        let invincible = false;
+        let blinkTimer = 0;
+
+        // Distance thresholds (in meters, displayed as km)
+        const SPEED_INCREASE_DISTANCE = 50000; // Speed starts increasing at 50km
+        const WIN_DISTANCE = 1000000; // 1000km
+
+        // Hand Control State
+        let targetSteer = 0; // -1 (left) to 1 (right)
+        let throttleMode = 'BRAKE'; // BRAKE, GAS, BOOST
+
+        function updateLivesDisplay() {
+            const hearts = '❤️'.repeat(lives) + '🖤'.repeat(3 - lives);
+            document.getElementById('lives-display').textContent = hearts;
+        }
+
+        function showCollisionEffect() {
+            const overlay = document.getElementById('collision-overlay');
+            overlay.style.opacity = '1';
+            setTimeout(() => {
+                overlay.style.opacity = '0';
+            }, 200);
+
+            // Start invincibility and blinking
+            invincible = true;
+            blinkTimer = 60; // Blink for about 1 second (60 frames)
+
+            playCollisionSound();
+        }
+
+        function endGame(won) {
+            gameOver = true;
+            gameWon = won;
+
+            const screen = document.getElementById('game-end-screen');
+            const title = document.getElementById('end-title');
+            const message = document.getElementById('end-message');
+
+            if (won) {
+                screen.className = 'win';
+                title.textContent = '🏆 YOU WIN! 🏆';
+                message.textContent = `You completed all 1000km! Final Speed: ${Math.floor(speed * 200)} km/h`;
+                playWinSound();
+            } else {
+                screen.className = 'lose';
+                title.textContent = '💥 GAME OVER 💥';
+                message.textContent = `You traveled ${(distanceTraveled / 1000).toFixed(2)} km before crashing.`;
+                playGameOverSound();
+            }
+
+            screen.style.display = 'flex';
+        }
+
+        function restartGame() {
+            // Reset game state
+            speed = 0;
+            distanceTraveled = 0;
+            lives = 3;
+            gameOver = false;
+            gameWon = false;
+            invincible = false;
+            blinkTimer = 0;
+            maxSpeed = baseMaxSpeed;
+            bikeGroup.position.x = 0;
+            bikeGroup.visible = true;
+
+            // Clear obstacles
+            obstacles.forEach(ob => scene.remove(ob));
+            obstacles.length = 0;
+
+            // Reset UI
+            updateLivesDisplay();
+            document.getElementById('game-end-screen').style.display = 'none';
+            document.getElementById('status-text').innerText = 'IDLE';
+            document.getElementById('status-text').style.color = '#0ff';
+            document.getElementById('speed-text').innerText = '0';
+            document.getElementById('speed-bar').style.width = '0%';
+            document.getElementById('distance-text').innerText = '0';
+            document.getElementById('distance-bar').style.width = '0%';
+        }
+
+        function updateGame() {
+            if (gameOver) {
+                renderer.render(scene, camera);
+                requestAnimationFrame(updateGame);
+                return;
+            }
+
+            // Handle blinking during invincibility
+            if (blinkTimer > 0) {
+                blinkTimer--;
+                bikeGroup.visible = Math.floor(blinkTimer / 4) % 2 === 0;
+                if (blinkTimer === 0) {
+                    invincible = false;
+                    bikeGroup.visible = true;
+                }
+            }
+
+            // 1. Progressive Speed System - increases every 200km
+            const distanceKm = distanceTraveled / 1000;
+            const speedLevel = Math.min(4, Math.floor(distanceKm / 200));
+
+            // Max speed increases at each 200km milestone
+            // Level 0: 0.8, Level 1: 1.1, Level 2: 1.4, Level 3: 1.7, Level 4: 2.0
+            maxSpeed = baseMaxSpeed + (speedLevel * 0.3);
+
+            // 2. Acceleration Physics
+            let acceleration = 0;
+            if (throttleMode === 'GAS') acceleration = 0.02;
+            else if (throttleMode === 'BOOST') acceleration = 0.05;
+            else acceleration = -0.05; // Braking
+
+            speed += acceleration;
+
+            // Clamp Speed
+            let currentMax = (throttleMode === 'BOOST') ? maxSpeed * 1.5 : maxSpeed;
+            if (speed > currentMax) speed = currentMax;
+            if (speed < 0) speed = 0;
+
+            // 3. Update Distance
+            distanceTraveled += speed * 10; // Convert to meters
+
+            // Check win condition
+            if (distanceTraveled >= WIN_DISTANCE) {
+                endGame(true);
+                return;
+            }
+
+            // 4. Steering Physics (Smooth lerp)
+            let desiredX = targetSteer * 15;
+            bikeGroup.position.x += (desiredX - bikeGroup.position.x) * 0.1;
+
+            // Lean the bike based on steering
+            bikeGroup.rotation.z = -(desiredX - bikeGroup.position.x) * 0.15;
+
+            // 5. Move World (Fake movement)
+            const moveSpeed = speed;
+
+            // Move Grid
+            gridHelper.position.z += moveSpeed;
+            if (gridHelper.position.z > 2) gridHelper.position.z = 0;
+
+            // Move Obstacles
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                let ob = obstacles[i];
+                ob.position.z += moveSpeed;
+
+                // Collision Check (only if not invincible and not already hit)
+                if (!invincible && !ob.userData.hit && ob.position.z > -2 && ob.position.z < 2) {
+                    if (Math.abs(ob.position.x - bikeGroup.position.x) < 1.5) {
+                        // CRASH!
+                        ob.userData.hit = true;
+                        lives--;
+                        updateLivesDisplay();
+
+                        speed = Math.max(0, speed - 0.5); // Slow down
+                        showCollisionEffect();
+
+                        document.getElementById('status-text').innerText = "CRASH!";
+                        document.getElementById('status-text').style.color = "red";
+
+                        if (lives <= 0) {
+                            endGame(false);
+                            return;
+                        }
+                    }
+                }
+
+                // Recycle Obstacle
+                if (ob.position.z > 20) {
+                    scene.remove(ob);
+                    obstacles.splice(i, 1);
+                }
+            }
+
+            // Spawn new obstacles (much lower rate)
+            const spawnRate = 0.008 + (distanceKm / 5000); // Very gradual increase
+            if (speed > 0.1 && Math.random() < spawnRate) {
+                createObstacle();
+            }
+
+            // 6. Update HUD
+            const displaySpeed = Math.floor(speed * 200);
+            document.getElementById('speed-text').innerText = displaySpeed;
+            document.getElementById('speed-bar').style.width = Math.min(100, (displaySpeed / 400) * 100) + "%";
+
+            document.getElementById('distance-text').innerText = (distanceTraveled / 1000).toFixed(2);
+            document.getElementById('distance-bar').style.width = Math.min(100, (distanceTraveled / WIN_DISTANCE) * 100) + "%";
+
+            // Camera Follow (Smooth)
+            camera.position.x += (bikeGroup.position.x * 0.5 - camera.position.x) * 0.1;
+            camera.lookAt(bikeGroup.position.x * 0.2, 0, -10);
+
+            renderer.render(scene, camera);
+            requestAnimationFrame(updateGame);
+        }
+
+        // --- 4. MEDIAPIPE HANDS LOGIC ---
+
+        const hudIcon = document.getElementById('gesture-icon');
+        const hudStatus = document.getElementById('status-text');
+
+        function onResults(results) {
+            document.getElementById('loading').style.display = 'none';
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+
+                // --- STEERING (Wrist X position) ---
+                const x = landmarks[0].x; // Wrist
+                const rawSteer = (0.5 - x) * 2.5;
+                targetSteer = Math.max(-1, Math.min(1, rawSteer));
+
+                // --- GESTURE RECOGNITION ---
+                const isFingerUp = (tipIdx, pipIdx) => landmarks[tipIdx].y < landmarks[pipIdx].y;
+
+                const indexUp = isFingerUp(8, 6);
+                const middleUp = isFingerUp(12, 10);
+                const ringUp = isFingerUp(16, 14);
+                const pinkyUp = isFingerUp(20, 18);
+
+                if (!indexUp && !middleUp && !ringUp && !pinkyUp) {
+                    throttleMode = 'GAS';
+                    hudIcon.innerText = "✊";
+                    if (!invincible) {
+                        hudStatus.innerText = "ACCELERATING";
+                        hudStatus.style.color = "#0f0";
+                    }
+                }
+                else if (indexUp && middleUp && !ringUp && !pinkyUp) {
+                    throttleMode = 'BOOST';
+                    hudIcon.innerText = "✌️";
+                    if (!invincible) {
+                        hudStatus.innerText = "NITRO BOOST!";
+                        hudStatus.style.color = "#ff00ff";
+                    }
+                }
+                else if (indexUp && middleUp && ringUp && pinkyUp) {
+                    throttleMode = 'BRAKE';
+                    hudIcon.innerText = "✋";
+                    if (!invincible) {
+                        hudStatus.innerText = "BRAKING";
+                        hudStatus.style.color = "orange";
+                    }
+                }
+                else {
+                    throttleMode = 'COAST';
+                    hudIcon.innerText = "🤔";
+                    if (!invincible) {
+                        hudStatus.innerText = "COASTING";
+                        hudStatus.style.color = "#fff";
+                    }
+                }
+
+            } else {
+                throttleMode = 'BRAKE';
+                hudStatus.innerText = "NO HAND DETECTED";
+                hudStatus.style.color = "red";
+            }
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        hands.onResults(onResults);
+
+        const videoElement = document.getElementById('input_video');
+        const cameraUtils = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({ image: videoElement });
+            },
+            width: 320,
+            height: 180
+        });
+
+        cameraUtils.start();
+
+        // Resize Handler
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Restart button handler
+        document.getElementById('restart-btn').addEventListener('click', restartGame);
+
+        // Start Loop
+        updateGame();
+
+    </script>
+</body>
+
+</html>

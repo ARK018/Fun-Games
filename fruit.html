@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>AI Fruit Slash</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"
+        crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #1e1e1e;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+
+        #game-container {
+            position: relative;
+            width: 1280px;
+            height: 720px;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
+            background: #000;
+        }
+
+        /* The hidden video element for the camera feed */
+        #input_video {
+            display: none;
+        }
+
+        /* The main canvas for game + camera feed */
+        #output_canvas {
+            width: 100%;
+            height: 100%;
+            /* Mirror the canvas so movement feels natural */
+            transform: scaleX(-1);
+        }
+
+        /* GUI Overlay (Score, Game Over) - Not mirrored */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        #score-board {
+            padding: 20px;
+            color: #fff;
+            font-size: 32px;
+            font-weight: bold;
+            text-shadow: 2px 2px 0 #000;
+        }
+
+        #game-over-screen {
+            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            color: white;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            pointer-events: auto;
+            /* Allow clicking */
+        }
+
+        h1 {
+            font-size: 60px;
+            margin: 0 0 20px 0;
+            color: #ff4757;
+        }
+
+        p {
+            font-size: 24px;
+        }
+
+        button {
+            padding: 15px 40px;
+            font-size: 24px;
+            background: #2ed573;
+            border: none;
+            color: white;
+            border-radius: 50px;
+            cursor: pointer;
+            margin-top: 20px;
+            transition: transform 0.2s;
+        }
+
+        button:hover {
+            transform: scale(1.1);
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 24px;
+        }
+
+        /* Username Input Screen */
+        #username-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+        }
+
+        #username-screen h1 {
+            font-size: 48px;
+            color: #ffd32a;
+            text-shadow: 3px 3px 0 #ff4757;
+            margin-bottom: 10px;
+        }
+
+        #username-screen .subtitle {
+            font-size: 18px;
+            color: #a4b0be;
+            margin-bottom: 30px;
+        }
+
+        #username-input {
+            padding: 15px 30px;
+            font-size: 24px;
+            border: 3px solid #ffd32a;
+            border-radius: 50px;
+            background: rgba(255, 255, 255, 0.1);
+            color: white;
+            text-align: center;
+            width: 300px;
+            outline: none;
+            transition: all 0.3s;
+        }
+
+        #username-input:focus {
+            border-color: #2ed573;
+            box-shadow: 0 0 20px rgba(46, 213, 115, 0.5);
+        }
+
+        #username-input::placeholder {
+            color: #a4b0be;
+        }
+
+        /* Leaderboard Styles */
+        #leaderboard {
+            margin-top: 20px;
+            width: 100%;
+            max-width: 500px;
+            max-height: 320px;
+            overflow-y: auto;
+        }
+
+        #leaderboard h2 {
+            font-size: 28px;
+            color: #ffd32a;
+            margin-bottom: 15px;
+            text-align: center;
+        }
+
+        .leaderboard-entry {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 20px;
+            margin: 5px 0;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.1);
+        }
+
+        .leaderboard-entry.top-3 {
+            padding: 15px 25px;
+            font-size: 22px;
+            font-weight: bold;
+        }
+
+        .leaderboard-entry.rank-1 {
+            background: linear-gradient(135deg, #ffd700 0%, #ffaa00 100%);
+            color: #1a1a2e;
+        }
+
+        .leaderboard-entry.rank-2 {
+            background: linear-gradient(135deg, #c0c0c0 0%, #a8a8a8 100%);
+            color: #1a1a2e;
+        }
+
+        .leaderboard-entry.rank-3 {
+            background: linear-gradient(135deg, #cd7f32 0%, #b8860b 100%);
+            color: #1a1a2e;
+        }
+
+        .leaderboard-entry.rest {
+            font-size: 16px;
+            padding: 8px 15px;
+        }
+
+        .leaderboard-entry .rank {
+            min-width: 40px;
+        }
+
+        .leaderboard-entry .name {
+            flex: 1;
+            text-align: left;
+            margin-left: 15px;
+        }
+
+        .leaderboard-entry .points {
+            font-weight: bold;
+        }
+
+        .leaderboard-entry.current-player {
+            box-shadow: 0 0 15px rgba(46, 213, 115, 0.8);
+            border: 2px solid #2ed573;
+        }
+
+        .new-record {
+            color: #2ed573;
+            font-size: 18px;
+            margin-top: 10px;
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.5;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="game-container">
+        <div id="loading">Loading Camera & AI Models...</div>
+        <video id="input_video"></video>
+        <canvas id="output_canvas"></canvas>
+
+        <div id="ui-layer">
+            <div id="score-board">Score: 0 | Lives: 3</div>
+        </div>
+
+        <!-- Username Input Screen -->
+        <div id="username-screen">
+            <h1>🍉 FRUIT SLASH 🍎</h1>
+            <p class="subtitle">Enter your name to start slashing!</p>
+            <input type="text" id="username-input" placeholder="Your Name" maxlength="15">
+            <button id="start-btn" onclick="startWithUsername()">START GAME</button>
+        </div>
+
+        <!-- Game Over Screen with Leaderboard -->
+        <div id="game-over-screen">
+            <h1>GAME OVER</h1>
+            <p id="final-score">Score: 0</p>
+            <p id="new-record" class="new-record" style="display: none;">🎉 NEW HIGH SCORE! 🎉</p>
+            <div id="leaderboard">
+                <h2>🏆 LEADERBOARD 🏆</h2>
+                <div id="leaderboard-entries"></div>
+            </div>
+            <button onclick="restartGame()">Play Again</button>
+        </div>
+    </div>
+
+    <script>
+        // --- CONFIGURATION ---
+        const VIDEO_WIDTH = 1280;
+        const VIDEO_HEIGHT = 720;
+        const GRAVITY = 0.25;
+        const TRAIL_LENGTH = 10;
+
+        // --- ASSETS (Emojis as sprites) ---
+        const FRUITS = ['🍎', '🍊', '🍉', '🍍', '🥥', '🥝'];
+        const BOMB = '💣';
+
+        // --- STATE MANAGEMENT ---
+        const canvas = document.getElementById('output_canvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score-board');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const finalScoreEl = document.getElementById('final-score');
+        const loadingEl = document.getElementById('loading');
+        const usernameScreen = document.getElementById('username-screen');
+        const usernameInput = document.getElementById('username-input');
+        const leaderboardEntries = document.getElementById('leaderboard-entries');
+        const newRecordEl = document.getElementById('new-record');
+
+        let score = 0;
+        let lives = 3;
+        let gameActive = false;
+        let modelLoaded = false;
+        let currentUsername = '';
+
+        // --- LEADERBOARD (localStorage for Vercel deployment) ---
+        const LEADERBOARD_KEY = 'fruitSlashLeaderboard';
+
+        function getLeaderboard() {
+            const data = localStorage.getItem(LEADERBOARD_KEY);
+            return data ? JSON.parse(data) : [];
+        }
+
+        function saveToLeaderboard(username, points) {
+            let leaderboard = getLeaderboard();
+
+            // Check if user already exists - update their high score if new score is higher
+            const existingIndex = leaderboard.findIndex(entry => entry.name.toLowerCase() === username.toLowerCase());
+            let isNewRecord = false;
+
+            if (existingIndex !== -1) {
+                if (points > leaderboard[existingIndex].score) {
+                    leaderboard[existingIndex].score = points;
+                    isNewRecord = true;
+                }
+            } else {
+                leaderboard.push({ name: username, score: points });
+                isNewRecord = true;
+            }
+
+            // Sort by score (highest first) and keep top 10
+            leaderboard.sort((a, b) => b.score - a.score);
+            leaderboard = leaderboard.slice(0, 10);
+
+            localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(leaderboard));
+            return isNewRecord;
+        }
+
+        function renderLeaderboard() {
+            const leaderboard = getLeaderboard();
+            leaderboardEntries.innerHTML = '';
+
+            if (leaderboard.length === 0) {
+                leaderboardEntries.innerHTML = '<p style="text-align: center; color: #a4b0be;">No scores yet. Be the first!</p>';
+                return;
+            }
+
+            leaderboard.forEach((entry, index) => {
+                const rank = index + 1;
+                const isTopThree = rank <= 3;
+                const isCurrentPlayer = entry.name.toLowerCase() === currentUsername.toLowerCase();
+
+                let classes = 'leaderboard-entry';
+                if (isTopThree) {
+                    classes += ` top-3 rank-${rank}`;
+                } else {
+                    classes += ' rest';
+                }
+                if (isCurrentPlayer) {
+                    classes += ' current-player';
+                }
+
+                const medals = ['🥇', '🥈', '🥉'];
+                const rankDisplay = rank <= 3 ? medals[rank - 1] : `#${rank}`;
+
+                const entryEl = document.createElement('div');
+                entryEl.className = classes;
+                entryEl.innerHTML = `
+                    <span class="rank">${rankDisplay}</span>
+                    <span class="name">${entry.name}</span>
+                    <span class="points">${entry.score}</span>
+                `;
+                leaderboardEntries.appendChild(entryEl);
+            });
+        }
+
+        // Start game with username
+        window.startWithUsername = function () {
+            const name = usernameInput.value.trim();
+            if (name === '') {
+                usernameInput.style.borderColor = '#ff4757';
+                usernameInput.placeholder = 'Please enter a name!';
+                return;
+            }
+            currentUsername = name;
+            usernameScreen.style.display = 'none';
+            restartGame();
+        }
+
+        // Allow Enter key to start game
+        usernameInput.addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') {
+                startWithUsername();
+            }
+        });
+
+        // Entities
+        let fruits = [];
+        let particles = [];
+        let handPath = []; // Stores recent finger positions
+
+        // Screen flash effect
+        let screenFlash = 0; // 0 = no flash, 1 = full flash
+
+        // Setup Canvas Resolution
+        canvas.width = VIDEO_WIDTH;
+        canvas.height = VIDEO_HEIGHT;
+
+        // --- GAME LOGIC CLASSES ---
+
+        class Fruit {
+            constructor() {
+                this.emoji = Math.random() < 0.1 ? BOMB : FRUITS[Math.floor(Math.random() * FRUITS.length)];
+                this.isBomb = (this.emoji === BOMB);
+                this.radius = 40;
+                // Start at bottom of screen
+                this.x = Math.random() * (canvas.width - 100) + 50;
+                this.y = canvas.height + 50;
+
+                // Velocity (throw upwards and slightly inward)
+                const centerX = canvas.width / 2;
+                const direction = this.x < centerX ? 1 : -1; // Throw towards center
+
+                this.vx = (Math.random() * 4 + 2) * direction;
+                this.vy = -(Math.random() * 8 + 12); // Upward force
+
+                this.rotation = 0;
+                this.rotationSpeed = (Math.random() - 0.5) * 0.2;
+                this.active = true;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += GRAVITY;
+                this.rotation += this.rotationSpeed;
+
+                // Remove if falls off screen
+                if (this.y > canvas.height + 100) {
+                    if (!this.isBomb && this.active && gameActive) {
+                        lives--;
+                        updateUI();
+                        if (lives <= 0) endGame();
+                    }
+                    this.active = false;
+                }
+            }
+
+            draw(ctx) {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+                ctx.font = "80px Arial";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText(this.emoji, 0, 0);
+                ctx.restore();
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 10;
+                this.vy = (Math.random() - 0.5) * 10;
+                this.life = 1.0; // Opacity
+                this.color = color;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += GRAVITY * 0.5;
+                this.life -= 0.03;
+            }
+
+            draw(ctx) {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        // --- GAME FUNCTIONS ---
+
+        function spawnFruit() {
+            if (!gameActive) return;
+            if (Math.random() < 0.03) { // 3% chance per frame
+                fruits.push(new Fruit());
+            }
+        }
+
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        // Big bomb explosion with multiple colors and screen flash
+        function createBombExplosion(x, y) {
+            const colors = ['#ff0000', '#ff4500', '#ffa500', '#ffff00', '#ffffff'];
+            // Create many more particles for a dramatic effect
+            for (let i = 0; i < 50; i++) {
+                const color = colors[Math.floor(Math.random() * colors.length)];
+                const particle = new Particle(x, y, color);
+                // Make bomb particles spread more and move faster
+                particle.vx = (Math.random() - 0.5) * 20;
+                particle.vy = (Math.random() - 0.5) * 20;
+                particles.push(particle);
+            }
+            // Trigger screen flash
+            screenFlash = 1.0;
+        }
+
+        // Helper: Calculate minimum distance from point to line segment
+        function pointToSegmentDistance(px, py, x1, y1, x2, y2) {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const lengthSquared = dx * dx + dy * dy;
+
+            if (lengthSquared === 0) {
+                // Segment is a point
+                return Math.sqrt((px - x1) ** 2 + (py - y1) ** 2);
+            }
+
+            // Project point onto line, clamped to segment
+            let t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lengthSquared));
+
+            const projX = x1 + t * dx;
+            const projY = y1 + t * dy;
+
+            return Math.sqrt((px - projX) ** 2 + (py - projY) ** 2);
+        }
+
+        function checkCollisions(fingerX, fingerY) {
+            // Check collisions even with just 1 point in path (for the current position)
+
+            fruits.forEach(fruit => {
+                if (!fruit.active) return;
+
+                let hit = false;
+                const hitRadius = fruit.radius + 15; // Slightly larger hitbox for better feel
+
+                // Check current finger position
+                const dx = fingerX - fruit.x;
+                const dy = fingerY - fruit.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+
+                if (distance < hitRadius) {
+                    hit = true;
+                }
+
+                // Also check line segments along the entire hand path for fast movements
+                // This prevents "tunneling" where fast slashes skip over fruits
+                if (!hit && handPath.length >= 2) {
+                    for (let i = 0; i < handPath.length - 1; i++) {
+                        const segDist = pointToSegmentDistance(
+                            fruit.x, fruit.y,
+                            handPath[i].x, handPath[i].y,
+                            handPath[i + 1].x, handPath[i + 1].y
+                        );
+                        if (segDist < hitRadius) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (hit) {
+                    // Slice!
+                    fruit.active = false;
+
+                    if (fruit.isBomb) {
+                        createBombExplosion(fruit.x, fruit.y); // Big explosion with screen flash
+                        lives--;
+                        updateUI();
+                        if (lives <= 0) {
+                            endGame();
+                        }
+                    } else {
+                        score += 10;
+                        // Determine color based on fruit (roughly)
+                        let color = '#ff4757'; // Red default
+                        if (fruit.emoji === '🍊') color = '#ffa502';
+                        if (fruit.emoji === '🥝') color = '#2ed573';
+                        if (fruit.emoji === '🥥') color = '#f1f2f6';
+
+                        createExplosion(fruit.x, fruit.y, color);
+                        updateUI();
+                    }
+                }
+            });
+        }
+
+        function updateUI() {
+            scoreEl.innerText = `Score: ${score} | Lives: ${lives}`;
+        }
+
+        function endGame() {
+            gameActive = false;
+            gameOverScreen.style.display = 'flex';
+            finalScoreEl.innerText = "Final Score: " + score;
+
+            // Save score to leaderboard and check if it's a new record
+            const isNewRecord = saveToLeaderboard(currentUsername, score);
+            newRecordEl.style.display = isNewRecord ? 'block' : 'none';
+
+            // Render the leaderboard
+            renderLeaderboard();
+        }
+
+        window.restartGame = function () {
+            score = 0;
+            lives = 3;
+            fruits = [];
+            particles = [];
+            screenFlash = 0;
+            gameActive = true;
+            gameOverScreen.style.display = 'none';
+            newRecordEl.style.display = 'none';
+            updateUI();
+        }
+
+        // --- MEDIAPIPE SETUP ---
+
+        const videoElement = document.getElementById('input_video');
+
+        function onResults(results) {
+            // Clear canvas with the video frame
+            ctx.save();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. Draw Camera Feed
+            ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+
+            // Hide loading text once first frame renders
+            if (!modelLoaded) {
+                modelLoaded = true;
+                loadingEl.style.display = 'none';
+                // Don't auto-start - wait for username input
+            }
+
+            // 2. Handle Hand Tracking
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+
+                // Landmark 8 is Index Finger Tip
+                const indexTip = landmarks[8];
+
+                // Map normalized coordinates (0-1) to canvas dimensions
+                // Note: Canvas is mirrored via CSS (scaleX(-1)), but coordinates need to match the visual
+                // When we get X from MediaPipe, 0 is left, 1 is right.
+                // But visually on screen, moving right hand to right side of screen is x=0 in a mirrored video?
+                // Let's stick to raw coordinates and let CSS handle the visual flip. 
+                // We just need to draw logic consistently.
+                const x = indexTip.x * canvas.width;
+                const y = indexTip.y * canvas.height;
+
+                handPath.push({ x, y });
+                if (handPath.length > TRAIL_LENGTH) handPath.shift();
+
+                if (gameActive) checkCollisions(x, y);
+            } else {
+                // If hand lost, clear path gradually
+                if (handPath.length > 0) handPath.shift();
+            }
+
+            // 3. Draw Game Elements
+
+            // Draw Finger Trail (Blade)
+            if (handPath.length > 1) {
+                ctx.beginPath();
+                ctx.moveTo(handPath[0].x, handPath[0].y);
+                for (let i = 1; i < handPath.length; i++) {
+                    ctx.lineTo(handPath[i].x, handPath[i].y);
+                }
+                ctx.strokeStyle = 'cyan';
+                ctx.lineWidth = 5;
+                ctx.lineCap = 'round';
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = 'cyan';
+                ctx.stroke();
+                ctx.shadowBlur = 0; // Reset
+            }
+
+            // Update & Draw Fruits
+            spawnFruit();
+            fruits.forEach(fruit => {
+                if (fruit.active) {
+                    fruit.update();
+                    fruit.draw(ctx);
+                }
+            });
+
+            // Cleanup dead fruits
+            fruits = fruits.filter(f => f.active || f.y < canvas.height + 150);
+
+            // Update & Draw Particles
+            particles.forEach(p => {
+                p.update();
+                p.draw(ctx);
+            });
+            particles = particles.filter(p => p.life > 0);
+
+            // Draw Screen Flash Effect (for bomb hits)
+            if (screenFlash > 0) {
+                ctx.fillStyle = `rgba(255, 0, 0, ${screenFlash * 0.5})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                screenFlash -= 0.05; // Fade out
+                if (screenFlash < 0) screenFlash = 0;
+            }
+
+            ctx.restore();
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({ image: videoElement });
+            },
+            width: 1280,
+            height: 720
+        });
+
+        camera.start();
+
+    </script>
+</body>
+
+</html>
